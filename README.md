@@ -60,6 +60,10 @@ composer test
 
 Set `SITEREINS_TEST_DB_NAME`, `SITEREINS_TEST_DB_USER`, `SITEREINS_TEST_DB_PASSWORD` and `SITEREINS_TEST_DB_HOST` if yours differ from `sitereins_tests`, `root`, no password and `127.0.0.1`.
 
+## Contributing
+
+See the [contributing guide](.github/CONTRIBUTING.md). Report security problems privately, as described in the [security policy](.github/SECURITY.md).
+
 ## License
 
 GPL-2.0-or-later. See [LICENSE](LICENSE).
