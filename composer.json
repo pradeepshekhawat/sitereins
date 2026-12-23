@@ -1,0 +1,21 @@
+{
+	"name": "pradeepshekhawat/sitereins",
+	"description": "MCP server for WordPress with per-agent permissions, approvals and an activity log. Composer is only used for the tests.",
+	"type": "wordpress-plugin",
+	"license": "GPL-2.0-or-later",
+	"require": {
+		"php": ">=7.4"
+	},
+	"require-dev": {
+		"phpunit/phpunit": "^9.6",
+		"roots/wordpress-no-content": "*",
+		"wp-phpunit/wp-phpunit": "*",
+		"yoast/phpunit-polyfills": "^2.0 || ^3.0 || ^4.0"
+	},
+	"scripts": {
+		"test": "phpunit"
+	},
+	"config": {
+		"sort-packages": true
+	}
+}

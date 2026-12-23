@@ -1,5 +1,7 @@
 # SiteReins – MCP Server & AI Agent Control
 
+[![Tests](https://github.com/pradeepshekhawat/sitereins/actions/workflows/tests.yml/badge.svg)](https://github.com/pradeepshekhawat/sitereins/actions/workflows/tests.yml)
+
 **Let AI work on your site. You hold the reins.**
 
 SiteReins turns a WordPress site into a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server. Claude, ChatGPT, Cursor, VS Code, Gemini and other MCP clients can connect to it and work with your content, comments, media and WooCommerce store, within the limits you set.
@@ -46,6 +48,17 @@ If your host removes the `Authorization` header, send the key in `X-SiteReins-Ke
 ## For developers
 
 Add or change tools with the `sitereins_tools` filter. Read-only abilities that other plugins register with the WordPress Abilities API are also available as tools.
+
+### Tests
+
+The PHPUnit tests cover permissions, approvals, access keys and the limits on what agents can change. They need PHP, Composer and an empty MySQL or MariaDB database, `sitereins_tests` by default. **Its tables are deleted on every run, so never use a real site's database.**
+
+```
+composer install
+composer test
+```
+
+Set `SITEREINS_TEST_DB_NAME`, `SITEREINS_TEST_DB_USER`, `SITEREINS_TEST_DB_PASSWORD` and `SITEREINS_TEST_DB_HOST` if yours differ from `sitereins_tests`, `root`, no password and `127.0.0.1`.
 
 ## License
 

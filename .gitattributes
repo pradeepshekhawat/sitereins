@@ -1,0 +1,7 @@
+# Development files, left out of the ZIP that GitHub offers for download.
+/.gitattributes     export-ignore
+/.github            export-ignore
+/.gitignore         export-ignore
+/composer.json      export-ignore
+/phpunit.xml.dist   export-ignore
+/tests              export-ignore
