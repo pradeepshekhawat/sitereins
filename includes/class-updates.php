@@ -20,18 +20,11 @@ defined( 'ABSPATH' ) || exit;
 class Updates {
 
 	/**
-	 * Who runs the current update: agent and approved_by. Set around a run.
+	 * Who approved the action that is running: agent and approved_by.
 	 *
 	 * @var array|null
 	 */
 	public static $context = null;
-
-	/**
-	 * Ids of the history rows added in this request, by "type:item".
-	 *
-	 * @var array
-	 */
-	public static $recorded = array();
 
 	/**
 	 * Versions before the update, by "type:item".
@@ -177,7 +170,7 @@ class Updates {
 	 * @param string $name    Name.
 	 * @param string $from    Old version.
 	 * @param string $to      New version.
-	 * @param string $status  ok, warning or failed.
+	 * @param string $status  ok or failed.
 	 * @param string $message Message.
 	 */
 	public static function record( $type, $item, $name, $from, $to, $status, $message = '' ) {
@@ -199,29 +192,6 @@ class Updates {
 				'approved_by'  => mb_substr( (string) $approved_by, 0, 60 ),
 			)
 		);
-		self::$recorded[ $type . ':' . $item ] = (int) $wpdb->insert_id;
-	}
-
-	/**
-	 * Marks updates of this request after a failed site check.
-	 *
-	 * @param string $message Message.
-	 */
-	public static function warn( $message ) {
-		global $wpdb;
-		foreach ( self::$recorded as $id ) {
-			$wpdb->update(
-				Plugin::table( 'updates' ),
-				array(
-					'status'  => 'warning',
-					'message' => $message,
-				),
-				array(
-					'id'     => $id,
-					'status' => 'ok',
-				)
-			);
-		}
 	}
 
 	/**
@@ -292,101 +262,5 @@ class Updates {
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * Asks WordPress.org for new versions, the way WordPress itself does.
-	 */
-	public static function refresh() {
-		require_once ABSPATH . 'wp-admin/includes/update.php';
-		wp_version_check();
-		wp_update_plugins();
-		wp_update_themes();
-	}
-
-	/**
-	 * The keys a call asks for.
-	 *
-	 * @param array $args type, items.
-	 * @return array
-	 */
-	public static function wanted( array $args ) {
-		$type = isset( $args['type'] ) && is_string( $args['type'] ) ? $args['type'] : '';
-		if ( 'core' === $type ) {
-			return array( 'core:wordpress' );
-		}
-		$keys = array();
-		foreach ( isset( $args['items'] ) ? (array) $args['items'] : array() as $item ) {
-			if ( is_string( $item ) ) {
-				$keys[] = $type . ':' . $item;
-			}
-		}
-		return array_values( array_unique( $keys ) );
-	}
-
-	/**
-	 * HTTP status of the home page, or 0 when the site cannot reach itself.
-	 *
-	 * @return int
-	 */
-	public static function site_status() {
-		$reply = wp_remote_get(
-			add_query_arg( 'sitereins_check', wp_rand(), home_url( '/' ) ),
-			array(
-				'timeout'   => 20,
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core filter.
-				'sslverify' => apply_filters( 'https_local_ssl_verify', false ),
-			)
-		);
-		return is_wp_error( $reply ) ? 0 : (int) wp_remote_retrieve_response_code( $reply );
-	}
-
-	/**
-	 * Installs updates.
-	 *
-	 * @param string $type  core, plugin or theme.
-	 * @param array  $items Plugin files or theme slugs.
-	 * @return array Error messages by item; empty string means no error.
-	 */
-	public static function install( $type, array $items ) {
-		require_once ABSPATH . 'wp-admin/includes/file.php';
-		require_once ABSPATH . 'wp-admin/includes/misc.php';
-		require_once ABSPATH . 'wp-admin/includes/plugin.php';
-		require_once ABSPATH . 'wp-admin/includes/theme.php';
-		require_once ABSPATH . 'wp-admin/includes/update.php';
-		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
-
-		// This would print progress text into the reply. WordPress updates the
-		// translations on its own schedule instead.
-		remove_action( 'upgrader_process_complete', array( 'Language_Pack_Upgrader', 'async_upgrade' ), 20 );
-
-		$skin = new \WP_Ajax_Upgrader_Skin();
-		ob_start();
-		if ( 'core' === $type ) {
-			$offer   = self::core_offer();
-			$results = array( 'wordpress' => $offer ? ( new \Core_Upgrader( $skin ) )->upgrade( $offer ) : true );
-		} else {
-			$upgrader = 'plugin' === $type ? new \Plugin_Upgrader( $skin ) : new \Theme_Upgrader( $skin );
-			$results  = $upgrader->bulk_upgrade( $items );
-		}
-		ob_end_clean();
-
-		$errors = array();
-		foreach ( $items as $item ) {
-			$result = is_array( $results ) && isset( $results[ $item ] ) ? $results[ $item ] : $results;
-			if ( is_wp_error( $result ) ) {
-				$errors[ $item ] = $result->get_error_message();
-			} elseif ( false === $results ) {
-				$errors[ $item ] = __( 'WordPress cannot write to its files on this server. Update from wp-admin, where you can enter FTP details.', 'sitereins' );
-			} elseif ( true === $result ) {
-				$errors[ $item ] = __( 'Already up to date.', 'sitereins' );
-			} elseif ( ! $result || is_array( $results ) && ! isset( $results[ $item ] ) ) {
-				$text            = $skin->get_error_messages();
-				$errors[ $item ] = $text ? $text : __( 'The update failed.', 'sitereins' );
-			} else {
-				$errors[ $item ] = '';
-			}
-		}
-		return $errors;
 	}
 }

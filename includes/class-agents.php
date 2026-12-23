@@ -19,6 +19,12 @@ class Agents {
 	const LEVELS = array( 'read', 'write', 'high' );
 
 	/**
+	 * Areas agents can only read, whatever is saved for them. Running the site
+	 * itself (extensions, themes, updates, users) stays in wp-admin.
+	 */
+	const READ_ONLY_AREAS = array( 'site', 'users', 'extensions', 'abilities' );
+
+	/**
 	 * Tool groups with labels.
 	 *
 	 * @return array
@@ -31,7 +37,7 @@ class Agents {
 			'comments'    => __( 'Comments', 'sitereins' ),
 			'media'       => __( 'Media', 'sitereins' ),
 			'users'       => __( 'Users', 'sitereins' ),
-			'settings'    => __( 'Site settings', 'sitereins' ),
+			'settings'    => __( 'Display settings', 'sitereins' ),
 			'appearance'  => __( 'Menus, widgets and templates', 'sitereins' ),
 			'extensions'  => __( 'Extensions, themes and updates', 'sitereins' ),
 			'woocommerce' => __( 'WooCommerce', 'sitereins' ),
@@ -83,11 +89,12 @@ class Agents {
 			);
 		}
 		$presets['admin'] = array(
-			'label'  => __( 'Full access', 'sitereins' ),
+			'label'  => __( 'All areas', 'sitereins' ),
 			'access' => array_fill_keys( $all, self::LEVELS ),
 		);
 		return $presets;
 	}
+
 	/**
 	 * Approval modes.
 	 *
@@ -135,7 +142,8 @@ class Agents {
 		$row->user_id     = (int) $row->user_id;
 		$row->access      = self::clean_access( json_decode( (string) $row->tool_groups, true ), explode( ',', (string) $row->levels ) );
 		$row->tool_groups = array_keys( $row->access );
-		$row->levels      = self::all_levels( $row->access );		return $row;
+		$row->levels      = self::all_levels( $row->access );
+		return $row;
 	}
 
 	/**
@@ -431,6 +439,9 @@ class Agents {
 				$levels = $all_levels;
 			}
 			$levels = array_values( array_intersect( self::LEVELS, array_filter( (array) $levels, 'is_string' ) ) );
+			if ( in_array( $group, self::READ_ONLY_AREAS, true ) ) {
+				$levels = array_values( array_intersect( $levels, array( 'read' ) ) );
+			}
 			if ( $levels && array_key_exists( $group, self::groups() ) ) {
 				$clean[ $group ] = $levels;
 			}

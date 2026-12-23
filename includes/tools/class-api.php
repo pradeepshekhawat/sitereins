@@ -1,7 +1,11 @@
 <?php
 /**
  * Bridge to the WordPress REST API, so agents can do what the dedicated
- * tools do not cover: menus, templates, users, shipping, taxes and more.
+ * tools do not cover, such as menus, product variations and reviews.
+ *
+ * Agents can change content and store data only. Extensions, themes, users,
+ * site and store settings, webhooks, templates and routes that SiteReins does
+ * not know are read-only, whatever permissions an agent has.
  *
  * Every call is sorted into an area and a level first, so the agent's
  * permissions and approvals apply to it like to any other tool. The REST
@@ -117,7 +121,7 @@ class Api {
 			),
 			'wp_api_write'  => array(
 				'title'       => 'Create or change through the API',
-				'description' => 'Creates (POST) or updates (PUT) something through the site\'s REST API. Look up the parameters with wp_api_find first. Users, settings, extensions, refunds, order status and batch calls count as high-impact changes.',
+				'description' => 'Creates (POST) or updates (PUT) something through the site\'s REST API. Works for content, categories, comments, media, menus, products, coupons and orders. Users, settings, extensions, themes and templates cannot be changed. Look up the parameters with wp_api_find first. Refunds, order status and batch calls count as high-impact changes.',
 				'group'       => '*',
 				'level'       => 'write',
 				'input'       => array(
@@ -221,16 +225,12 @@ class Api {
 		$group = self::area( $path, $parts );
 		if ( 'GET' === $method ) {
 			$level = 'read';
+		} elseif ( ! self::is_content_write( $path, $group, $parts ) ) {
+			return new WP_Error( 'sitereins_read_only_route', __( 'AI agents can only read this route. They can change content and store data, not extensions, themes, users or settings.', 'sitereins' ) );
 		} elseif ( 'DELETE' === $method || 'batch' === end( $parts ) ) {
 			$level = 'high';
 		} else {
 			$level = self::write_level( $path, $group, $params );
-		}
-
-		// Store customers are user accounts, with passwords and emails.
-		if ( 'GET' !== $method && preg_match( '#^wc/v\d+/customers(/|$)#', $path ) ) {
-			$group = 'users';
-			$level = 'high';
 		}
 
 		return array(
@@ -267,10 +267,9 @@ class Api {
 					return preg_match( '/^(product_|pa_)/', $tax->name ) ? 'woocommerce' : 'taxonomy';
 				}
 			}
-			foreach ( get_post_types( array( 'show_in_rest' => true ), 'objects' ) as $type ) {
-				if ( strtolower( $type->rest_base ? $type->rest_base : $type->name ) === $base ) {
-					return preg_match( '/^(product|shop_)/', $type->name ) ? 'woocommerce' : 'content';
-				}
+			$type = self::post_type_of( $base );
+			if ( $type ) {
+				return preg_match( '/^(product|shop_)/', $type ) ? 'woocommerce' : 'content';
 			}
 		}
 		if ( 0 === strpos( $path, 'wp-site-health/' ) ) {
@@ -283,7 +282,48 @@ class Api {
 	}
 
 	/**
-	 * The level of a create or update call. Unknown routes count as high.
+	 * Whether a route changes content or store data. Everything else, also
+	 * any route not known here, cannot be changed by an agent.
+	 *
+	 * @param string $path  Lower-case path.
+	 * @param string $group Area.
+	 * @param array  $parts Path parts.
+	 * @return bool
+	 */
+	private static function is_content_write( $path, $group, array $parts ) {
+		if ( preg_match( '#^wc/v[123]/(products|coupons|orders)(/|$)#', $path ) ) {
+			return true;
+		}
+		if ( 0 !== strpos( $path, 'wp/v2/' ) ) {
+			return false;
+		}
+		if ( 'appearance' === $group ) {
+			return in_array( $parts[2], array( 'menus', 'menu-items', 'navigation' ), true );
+		}
+		if ( ! in_array( $group, array( 'content', 'taxonomy', 'comments', 'media', 'woocommerce' ), true ) ) {
+			return false;
+		}
+		$type = self::post_type_of( $parts[2] );
+		return ! $type || Core::is_content_type( $type );
+	}
+
+	/**
+	 * The post type behind a REST base.
+	 *
+	 * @param string $base Lower-case REST base.
+	 * @return string Empty when there is none.
+	 */
+	private static function post_type_of( $base ) {
+		foreach ( get_post_types( array( 'show_in_rest' => true ), 'objects' ) as $type ) {
+			if ( strtolower( $type->rest_base ? $type->rest_base : $type->name ) === $base ) {
+				return $type->name;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * The level of a create or update call.
 	 *
 	 * @param string $path   Lower-case path.
 	 * @param string $group  Area.
@@ -291,17 +331,14 @@ class Api {
 	 * @return string
 	 */
 	private static function write_level( $path, $group, array $params ) {
-		if ( 'woocommerce' === $group ) {
-			if ( 0 === strpos( $path, 'wp/v2/' ) || preg_match( '#^wc/v[123]/(products|coupons)(/|$)#', $path ) ) {
-				return 'write';
-			}
-			if ( preg_match( '#^wc/v[123]/orders(/\d+(/notes)?)?$#', $path ) ) {
-				$money = array_intersect( array( 'status', 'set_paid', 'transaction_id', 'date_paid' ), array_map( 'strtolower', array_map( 'strval', array_keys( $params ) ) ) );
-				return $money ? 'high' : 'write';
-			}
-			return 'high';
+		if ( 'woocommerce' !== $group || 0 === strpos( $path, 'wp/v2/' ) || preg_match( '#^wc/v[123]/(products|coupons)(/|$)#', $path ) ) {
+			return 'write';
 		}
-		return in_array( $group, array( 'content', 'taxonomy', 'comments', 'media', 'appearance' ), true ) ? 'write' : 'high';
+		if ( preg_match( '#^wc/v[123]/orders(/\d+(/notes)?)?$#', $path ) ) {
+			$money = array_intersect( array( 'status', 'set_paid', 'transaction_id', 'date_paid' ), array_map( 'strtolower', array_map( 'strval', array_keys( $params ) ) ) );
+			return $money ? 'high' : 'write';
+		}
+		return 'high';
 	}
 
 	/**
@@ -316,8 +353,9 @@ class Api {
 		if ( is_wp_error( $route ) ) {
 			return $route;
 		}
-		if ( self::is_blocked( strtolower( ltrim( $route, '/' ) ) ) ) {
-			return new WP_Error( 'sitereins_blocked_route', __( 'This route is not available to AI agents.', 'sitereins' ) );
+		$place = self::classify( $method, $args );
+		if ( is_wp_error( $place ) ) {
+			return $place;
 		}
 		return self::dispatch( $method, $route, isset( $args['params'] ) ? (array) $args['params'] : array() );
 	}

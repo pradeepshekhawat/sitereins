@@ -25,9 +25,9 @@ class Core {
 	const READABLE_OPTIONS = array( 'blogname', 'blogdescription', 'siteurl', 'home', 'admin_email', 'timezone_string', 'gmt_offset', 'date_format', 'time_format', 'start_of_week', 'posts_per_page', 'default_comment_status', 'comment_moderation', 'permalink_structure', 'show_on_front', 'page_on_front', 'page_for_posts', 'blog_public', 'WPLANG' );
 
 	/**
-	 * Settings agents may change.
+	 * Settings agents may change: display settings only.
 	 */
-	const WRITABLE_OPTIONS = array( 'blogname', 'blogdescription', 'timezone_string', 'date_format', 'time_format', 'start_of_week', 'posts_per_page', 'default_comment_status', 'comment_moderation', 'show_on_front', 'page_on_front', 'page_for_posts', 'blog_public' );
+	const WRITABLE_OPTIONS = array( 'blogname', 'blogdescription', 'timezone_string', 'date_format', 'time_format', 'start_of_week', 'posts_per_page' );
 
 	/**
 	 * Post types and taxonomies that belong to the store.
@@ -366,8 +366,8 @@ class Core {
 				'callback'    => array( $c, 'get_settings' ),
 			),
 			'update_settings'          => array(
-				'title'       => 'Update site settings',
-				'description' => 'Changes allowed site settings: ' . implode( ', ', self::WRITABLE_OPTIONS ) . '.',
+				'title'       => 'Update display settings',
+				'description' => 'Changes display settings of the site: ' . implode( ', ', self::WRITABLE_OPTIONS ) . '.',
 				'group'       => 'settings',
 				'level'       => 'high',
 				'input'       => array(
@@ -386,33 +386,12 @@ class Core {
 				'level'       => 'read',
 				'callback'    => array( $c, 'list_extensions' ),
 			),
-			'toggle_extension'         => array(
-				'title'       => 'Activate or deactivate an extension',
-				'description' => 'Activates or deactivates an installed plugin by its file (for example akismet/akismet.php, from list_extensions).',
-				'group'       => 'extensions',
-				'level'       => 'high',
-				'input'       => array(
-					'file'   => array( 'type' => 'string' ),
-					'active' => array( 'type' => 'boolean' ),
-				),
-				'required'    => array( 'file', 'active' ),
-				'callback'    => array( $c, 'toggle_extension' ),
-			),
 			'list_themes'              => array(
 				'title'       => 'List themes',
 				'description' => 'Lists installed themes and the active one.',
 				'group'       => 'extensions',
 				'level'       => 'read',
 				'callback'    => array( $c, 'list_themes' ),
-			),
-			'switch_theme'             => array(
-				'title'       => 'Switch the theme',
-				'description' => 'Activates an installed theme by its slug from list_themes. This changes how the whole site looks.',
-				'group'       => 'extensions',
-				'level'       => 'high',
-				'input'       => array( 'stylesheet' => array( 'type' => 'string' ) ),
-				'required'    => array( 'stylesheet' ),
-				'callback'    => array( $c, 'switch_theme' ),
 			),
 		);
 		foreach ( array( 'list_posts', 'get_post', 'create_post', 'update_post', 'delete_post', 'list_terms', 'create_term' ) as $name ) {
@@ -459,6 +438,42 @@ class Core {
 			/* translators: 1: user login, 2: capability. */
 			sprintf( __( 'The connected user %1$s does not have the "%2$s" capability.', 'sitereins' ), $user->user_login, $cap )
 		);
+	}
+
+	/**
+	 * Post types agents may create, change and delete: site content only.
+	 * Internal types, such as customizer changes, global styles, templates or
+	 * code stored by other extensions, are left out.
+	 *
+	 * @param string $type Post type.
+	 * @return bool
+	 */
+	public static function is_content_type( $type ) {
+		return 'wp_block' === $type || is_post_type_viewable( $type );
+	}
+
+	/**
+	 * Whether the current user may read the full content of a post. Items with
+	 * a password, and types that are not public, need the right to edit them:
+	 * read_post alone allows both.
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return bool
+	 */
+	public static function can_read( $post ) {
+		if ( 'product_variation' === $post->post_type && $post->post_parent ) {
+			$parent = get_post( $post->post_parent );
+			$post   = $parent ? $parent : $post;
+		}
+		if ( '' === $post->post_password && is_post_type_viewable( $post->post_type ) ) {
+			if ( 'publish' === $post->post_status ) {
+				return true;
+			}
+			if ( in_array( $post->post_status, array( 'private', 'inherit' ), true ) ) {
+				return current_user_can( 'read_post', $post->ID );
+			}
+		}
+		return current_user_can( 'edit_post', $post->ID );
 	}
 
 	/**
@@ -549,7 +564,7 @@ class Core {
 		if ( ! $type ) {
 			return new WP_Error( 'sitereins_bad_type', __( 'Unknown post type.', 'sitereins' ) );
 		}
-		if ( 'publish' !== $a['status'] ) {
+		if ( 'publish' !== $a['status'] || ! is_post_type_viewable( $type ) ) {
 			$err = self::need( $type->cap->edit_posts );
 			if ( $err ) {
 				return $err;
@@ -590,11 +605,8 @@ class Core {
 		if ( ! $post ) {
 			return new WP_Error( 'sitereins_not_found', __( 'Post not found.', 'sitereins' ) );
 		}
-		if ( 'publish' !== $post->post_status || post_password_required( $post ) ) {
-			$err = self::need( 'read_post', $post->ID );
-			if ( $err ) {
-				return $err;
-			}
+		if ( ! self::can_read( $post ) ) {
+			return new WP_Error( 'sitereins_forbidden', __( 'The connected user may not read this item. Private, password-protected and internal items need more rights.', 'sitereins' ) );
 		}
 		$data              = self::post_summary( $post );
 		$data['slug']      = $post->post_name;
@@ -634,6 +646,7 @@ class Core {
 				's'              => $a['query'],
 				'post_type'      => array_values( $types ),
 				'post_status'    => 'publish',
+				'has_password'   => false,
 				'posts_per_page' => $a['per_page'],
 			)
 		);
@@ -704,7 +717,7 @@ class Core {
 	 */
 	public static function create_post( array $a ) {
 		$type = get_post_type_object( $a['post_type'] );
-		if ( ! $type || ! $type->show_ui ) {
+		if ( ! $type || ! self::is_content_type( $type->name ) ) {
 			return new WP_Error( 'sitereins_bad_type', __( 'Unknown post type.', 'sitereins' ) );
 		}
 		$err = self::need( $type->cap->create_posts );
@@ -745,6 +758,9 @@ class Core {
 		if ( ! $post ) {
 			return new WP_Error( 'sitereins_not_found', __( 'Post not found.', 'sitereins' ) );
 		}
+		if ( ! self::is_content_type( $post->post_type ) ) {
+			return new WP_Error( 'sitereins_bad_type', __( 'AI agents cannot change this type of item.', 'sitereins' ) );
+		}
 		$err = self::need( 'edit_post', $post->ID );
 		if ( $err ) {
 			return $err;
@@ -780,6 +796,9 @@ class Core {
 		$post = get_post( $a['id'] );
 		if ( ! $post ) {
 			return new WP_Error( 'sitereins_not_found', __( 'Post not found.', 'sitereins' ) );
+		}
+		if ( ! self::is_content_type( $post->post_type ) ) {
+			return new WP_Error( 'sitereins_bad_type', __( 'AI agents cannot change this type of item.', 'sitereins' ) );
 		}
 		$err = self::need( 'delete_post', $post->ID );
 		if ( $err ) {
@@ -892,6 +911,10 @@ class Core {
 		}
 		$out = array();
 		foreach ( get_comments( $args ) as $comment ) {
+			$post = get_post( $comment->comment_post_ID );
+			if ( ! $moderator && ( ! $post || ! self::can_read( $post ) ) ) {
+				continue;
+			}
 			$row = array(
 				'id'      => (int) $comment->comment_ID,
 				'post_id' => (int) $comment->comment_post_ID,
@@ -1041,9 +1064,6 @@ class Core {
 			return new WP_Error( 'sitereins_bad_url', __( 'The URL must be a public http or https address.', 'sitereins' ) );
 		}
 		require_once ABSPATH . 'wp-admin/includes/file.php';
-		require_once ABSPATH . 'wp-admin/includes/media.php';
-		require_once ABSPATH . 'wp-admin/includes/image.php';
-
 		$tmp = download_url( $a['url'], 60 );
 		if ( is_wp_error( $tmp ) ) {
 			return $tmp;
@@ -1056,7 +1076,11 @@ class Core {
 			'name'     => sanitize_file_name( $name ),
 			'tmp_name' => $tmp,
 		);
-		$id   = media_handle_sideload( $file, isset( $a['post_id'] ) ? (int) $a['post_id'] : 0, isset( $a['title'] ) ? $a['title'] : null );
+		// media_handle_sideload() calls wp_read_image_metadata() and
+		// wp_generate_attachment_metadata(), which live in image.php.
+		require_once ABSPATH . 'wp-admin/includes/image.php';
+		require_once ABSPATH . 'wp-admin/includes/media.php';
+		$id = media_handle_sideload( $file, isset( $a['post_id'] ) ? (int) $a['post_id'] : 0, isset( $a['title'] ) ? $a['title'] : null );
 		if ( is_wp_error( $id ) ) {
 			wp_delete_file( $tmp );
 			return $id;
@@ -1179,66 +1203,6 @@ class Core {
 			);
 		}
 		return array( 'extensions' => $out );
-	}
-
-	/**
-	 * Activates or deactivates a plugin.
-	 *
-	 * @param array $a Args.
-	 * @return array|WP_Error
-	 */
-	public static function toggle_extension( array $a ) {
-		$err = self::need( 'activate_plugins' );
-		if ( $err ) {
-			return $err;
-		}
-		require_once ABSPATH . 'wp-admin/includes/plugin.php';
-		$file = $a['file'];
-		if ( ! array_key_exists( $file, get_plugins() ) ) {
-			return new WP_Error( 'sitereins_not_found', __( 'No installed extension has that file.', 'sitereins' ) );
-		}
-		if ( plugin_basename( SITEREINS_FILE ) === $file ) {
-			return new WP_Error( 'sitereins_self', __( 'SiteReins cannot change its own state.', 'sitereins' ) );
-		}
-		if ( $a['active'] ) {
-			$result = activate_plugin( $file );
-			if ( is_wp_error( $result ) ) {
-				return $result;
-			}
-		} else {
-			deactivate_plugins( $file );
-		}
-		return array(
-			'file'   => $file,
-			'active' => is_plugin_active( $file ),
-		);
-	}
-
-	/**
-	 * Activates a theme.
-	 *
-	 * @param array $a Args.
-	 * @return array|WP_Error
-	 */
-	public static function switch_theme( array $a ) {
-		$err = self::need( 'switch_themes' );
-		if ( $err ) {
-			return $err;
-		}
-		$theme = wp_get_theme( $a['stylesheet'] );
-		if ( ! $theme->exists() || ! $theme->is_allowed() ) {
-			return new WP_Error( 'sitereins_not_found', __( 'No installed theme has that slug.', 'sitereins' ) );
-		}
-		$ready = validate_theme_requirements( $theme->get_stylesheet() );
-		if ( is_wp_error( $ready ) ) {
-			return $ready;
-		}
-		$old = get_stylesheet();
-		switch_theme( $theme->get_stylesheet() );
-		return array(
-			'from' => $old,
-			'to'   => get_stylesheet(),
-		);
 	}
 
 	/**

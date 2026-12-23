@@ -574,15 +574,22 @@ class Admin {
 									<tr>
 										<th scope="row"><?php echo esc_html( $label ); ?></th>
 										<?php foreach ( Agents::level_labels() as $level => $level_label ) : ?>
+											<?php
+											if ( 'read' !== $level && in_array( $key, Agents::READ_ONLY_AREAS, true ) ) {
+												echo '<td>—</td>';
+												continue;
+											}
+											?>
 											<td><input type="checkbox" name="access[<?php echo esc_attr( $key ); ?>][]" value="<?php echo esc_attr( $level ); ?>" data-sitereins-area="<?php echo esc_attr( $key ); ?>" aria-label="<?php echo esc_attr( $label . ': ' . $level_label ); ?>" <?php checked( isset( $access[ $key ] ) && in_array( $level, $access[ $key ], true ) ); ?>></td>
 										<?php endforeach; ?>
 									</tr>
 								<?php endforeach; ?>
 								</tbody>
 							</table>
-							<p class="description"><?php esc_html_e( 'The agent cannot see or use an area with no ticks.', 'sitereins' ); ?></p>
+							<p class="description"><?php esc_html_e( 'The agent cannot see or use an area with no ticks. Agents can never install, update, activate or remove extensions and themes, or manage users.', 'sitereins' ); ?></p>
 						</td>
-					</tr>					<tr>
+					</tr>
+					<tr>
 						<th scope="row"><?php esc_html_e( 'Ask me first', 'sitereins' ); ?></th>
 						<td>
 							<fieldset>
@@ -610,6 +617,20 @@ class Admin {
 	}
 
 	/**
+	 * Whether the current user may get a key that acts as another user. Nobody
+	 * can reach an account with more rights, such as a network admin's.
+	 *
+	 * @param int $user_id User id.
+	 * @return bool
+	 */
+	private static function may_act_as( $user_id ) {
+		if ( get_current_user_id() === $user_id ) {
+			return true;
+		}
+		return get_userdata( $user_id ) && is_user_member_of_blog( $user_id ) && ( is_super_admin() || ! is_super_admin( $user_id ) );
+	}
+
+	/**
 	 * Saves an agent.
 	 */
 	public static function save_agent() {
@@ -631,8 +652,8 @@ class Admin {
 		}
 
 		$user_id = isset( $_POST['user_id'] ) ? absint( $_POST['user_id'] ) : get_current_user_id();
-		if ( ! get_userdata( $user_id ) ) {
-			$user_id = get_current_user_id();
+		if ( ! self::may_act_as( $user_id ) ) {
+			wp_die( esc_html__( 'You cannot make an agent that acts as this user.', 'sitereins' ), 403 );
 		}
 		$data['user_id'] = $user_id;
 		$data['type']    = 'key';
@@ -665,7 +686,7 @@ class Admin {
 				self::back( 'sitereins-agents', array( 'sitereins_notice' => 'deleted' ) );
 				break;
 			case 'rekey':
-				if ( 'key' === $agent->type && 'active' === $agent->status ) {
+				if ( 'key' === $agent->type && 'active' === $agent->status && self::may_act_as( $agent->user_id ) ) {
 					$key = Agents::issue_key( $id );
 					set_transient( 'sitereins_newkey_' . get_current_user_id(), $key, 5 * MINUTE_IN_SECONDS );
 					self::back( 'sitereins-agents', array( 'created' => $id ) );
@@ -748,14 +769,6 @@ class Admin {
 	 */
 	private static function request_preview( $tool, array $args ) {
 		$rows = array();
-		if ( 'run_updates' === $tool ) {
-			$available = Updates::available();
-			foreach ( Updates::wanted( $args ) as $key ) {
-				$row = isset( $available[ $key ] ) ? $available[ $key ] : null;
-				$rows[ $row ? $row['name'] : $key ] = $row ? esc_html( $row['from'] ) . ' → <strong>' . esc_html( $row['to'] ) . '</strong>' : esc_html__( 'No update is available any more.', 'sitereins' );
-			}
-			$rows[ __( 'Before you approve', 'sitereins' ) ] = esc_html__( 'Make sure you have a recent backup. This can take a few minutes; keep the page open.', 'sitereins' );
-		}
 		if ( ! empty( $args['id'] ) && in_array( $tool, array( 'update_post', 'delete_post' ), true ) ) {
 			$post = get_post( (int) $args['id'] );
 			if ( $post ) {
@@ -777,7 +790,7 @@ class Admin {
 				$rows[ (string) $name ] = esc_html( is_string( $value ) ? $value : wp_json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
 			}
 		}
-		foreach ( array( 'method', 'route', 'amount', 'reason', 'refund_payment', 'note', 'name', 'stylesheet', 'title', 'status', 'force', 'file', 'active', 'action', 'url' ) as $key ) {
+		foreach ( array( 'method', 'route', 'amount', 'reason', 'refund_payment', 'note', 'name', 'title', 'status', 'force', 'action', 'url' ) as $key ) {
 			if ( isset( $args[ $key ] ) ) {
 				$value        = is_bool( $args[ $key ] ) ? ( $args[ $key ] ? 'true' : 'false' ) : (string) ( is_scalar( $args[ $key ] ) ? $args[ $key ] : wp_json_encode( $args[ $key ] ) );
 				$rows[ $key ] = esc_html( $value );
@@ -938,17 +951,16 @@ class Admin {
 		);
 		$badges  = array(
 			'ok'      => array( 'ok', __( 'Updated', 'sitereins' ) ),
-			'warning' => array( 'pending', __( 'Check the site', 'sitereins' ) ),
 			'failed'  => array( 'error', __( 'Failed', 'sitereins' ) ),
 		);
 		self::header( __( 'Update history', 'sitereins' ), 'sitereins-updates' );
-		echo '<p>' . esc_html__( 'Every WordPress, plugin and theme update since SiteReins started recording, whether an AI agent, a person or an automatic update ran it. AI agents can install an update only after you approve it. This history is kept until you delete SiteReins.', 'sitereins' ) . '</p>';
+		echo '<p>' . esc_html__( 'Every WordPress, plugin and theme update since SiteReins started recording, whether a person, WP-CLI or an automatic update ran it. AI agents can read this list, but they cannot install updates. This history is kept until you delete SiteReins.', 'sitereins' ) . '</p>';
 		echo '<p>';
 		/* translators: %d: number of updates. */
 		echo esc_html( sprintf( _n( '%d update is available now.', '%d updates are available now.', $waiting, 'sitereins' ), $waiting ) );
 		echo ' <a href="' . esc_url( self_admin_url( 'update-core.php' ) ) . '">' . esc_html__( 'Open WordPress updates', 'sitereins' ) . '</a></p>';
 		if ( ! $data['rows'] ) {
-			echo '<div class="sitereins-panel"><p>' . esc_html__( 'No updates recorded yet. Try asking your AI agent: "Which updates are available? Install the safe ones."', 'sitereins' ) . '</p></div></div>';
+			echo '<div class="sitereins-panel"><p>' . esc_html__( 'No updates recorded yet. Try asking your AI agent: "Which updates are available, and what are the risks?"', 'sitereins' ) . '</p></div></div>';
 			return;
 		}
 		echo '<table class="widefat striped sitereins-table"><thead><tr><th>' . esc_html__( 'When', 'sitereins' ) . '</th><th>' . esc_html__( 'What', 'sitereins' ) . '</th><th>' . esc_html__( 'Version', 'sitereins' ) . '</th><th>' . esc_html__( 'Who', 'sitereins' ) . '</th><th>' . esc_html__( 'Result', 'sitereins' ) . '</th></tr></thead><tbody>';
@@ -1021,7 +1033,7 @@ class Admin {
 		$toggles = array(
 			'enabled'          => array( __( 'MCP server', 'sitereins' ), __( 'Let AI agents connect to this site.', 'sitereins' ) ),
 			'oauth'            => array( __( 'OAuth sign-in', 'sitereins' ), __( 'Let web apps such as ChatGPT and claude.ai connect by signing in. An admin must approve each one.', 'sitereins' ) ),
-			'expose_abilities' => array( __( 'Abilities', 'sitereins' ), __( 'Offer public abilities that other extensions register with the WordPress Abilities API as tools.', 'sitereins' ) ),
+			'expose_abilities' => array( __( 'Abilities', 'sitereins' ), __( 'Offer public, read-only abilities that other extensions register with the WordPress Abilities API as tools.', 'sitereins' ) ),
 			'notify_email'     => array( __( 'Email alerts', 'sitereins' ), __( 'Email the site admin address when an action waits for approval.', 'sitereins' ) ),
 			'log_args'         => array( __( 'Log arguments', 'sitereins' ), __( 'Store what agents sent with each call in the activity log. Values of fields that look like passwords or keys are hidden.', 'sitereins' ) ),
 		);

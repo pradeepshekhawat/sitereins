@@ -518,11 +518,9 @@ class Woo {
 		if ( ! $p ) {
 			return new WP_Error( 'sitereins_not_found', __( 'Product not found.', 'sitereins' ) );
 		}
-		if ( 'publish' !== $p->get_status() ) {
-			$err = self::need( 'edit_product', $p->get_id() );
-			if ( $err ) {
-				return $err;
-			}
+		$post = get_post( $p->get_id() );
+		if ( ! $post || ! Core::can_read( $post ) ) {
+			return new WP_Error( 'sitereins_forbidden', __( 'The connected user may not read this product.', 'sitereins' ) );
 		}
 		$data                      = self::product_summary( $p );
 		$data['description']       = $p->get_description();

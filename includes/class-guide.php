@@ -43,7 +43,7 @@ class Guide {
 			__( 'Let it act as a user with a small role, such as Editor or Shop manager, not always as an administrator.', 'sitereins' ),
 			__( 'Keep "Ask me before deletes and high-impact changes" on.', 'sitereins' ),
 			__( 'Ask for drafts first, look at them, then ask to publish.', 'sitereins' ),
-			__( 'Have a recent backup before you approve updates or large changes.', 'sitereins' ),
+			__( 'Have a recent backup before you approve large changes.', 'sitereins' ),
 			__( 'Look through the activity log once a week, and revoke agents you no longer use.', 'sitereins' ),
 		);
 		foreach ( $tips as $tip ) {
@@ -57,7 +57,7 @@ class Guide {
 			array( __( 'Posts and pages', 'sitereins' ), __( 'Find posts not updated for a year and list what is out of date. Do not change anything.', 'sitereins' ) ),
 			array( __( 'Posts and pages', 'sitereins' ), __( 'Write an About page in the style of my other pages and save it as a draft.', 'sitereins' ) ),
 			array( __( 'Comments', 'sitereins' ), __( 'Go through the pending comments, tell me which are spam, and wait for my OK.', 'sitereins' ) ),
-			array( __( 'Extensions, themes and updates', 'sitereins' ), __( 'Which updates are available? Explain the risks, then request the safe ones.', 'sitereins' ) ),
+			array( __( 'Extensions, themes and updates', 'sitereins' ), __( 'Which updates are available? Explain the risks of each, so I can decide what to install.', 'sitereins' ) ),
 		);
 		if ( class_exists( 'WooCommerce' ) ) {
 			$prompts[] = array( __( 'WooCommerce', 'sitereins' ), __( 'Compare this month\'s sales with last month and show my five best sellers.', 'sitereins' ) );
@@ -71,6 +71,7 @@ class Guide {
 		echo '<div class="sitereins-panel"><h2>' . esc_html__( 'If something does not work', 'sitereins' ) . '</h2>';
 		self::answer( __( 'The app cannot connect.', 'sitereins' ), __( 'Open the Connect tab and click "Check the connection". ChatGPT and claude.ai also need a public https site.', 'sitereins' ) );
 		self::answer( __( 'The AI says it is not allowed.', 'sitereins' ), __( 'Open Agents > Edit and tick the area and the access it needs. The user it acts as must be allowed to do it too.', 'sitereins' ) );
+		self::answer( __( 'Can it install updates or manage users?', 'sitereins' ), __( 'No. Extensions, themes, updates, users and critical settings can only be changed by you in wp-admin.', 'sitereins' ) );
 		self::answer( __( 'The AI says it is waiting.', 'sitereins' ), __( 'Open Approvals, decide, then tell the AI to check the request again. Requests expire after 7 days.', 'sitereins' ) );
 		self::answer( __( 'I do not trust an agent any more.', 'sitereins' ), __( 'Click Revoke on the Agents tab. Its key stops working at once. To stop all agents, switch off the MCP server in Settings.', 'sitereins' ) );
 		echo '</div></div>';

@@ -10,6 +10,7 @@
 
 namespace SiteReins;
 
+use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
 
@@ -30,6 +31,7 @@ class Server {
 		add_filter( 'rest_allowed_cors_headers', array( __CLASS__, 'cors_allowed' ) );
 		add_filter( 'rest_exposed_cors_headers', array( __CLASS__, 'cors_exposed' ) );
 		add_filter( 'rest_pre_serve_request', array( __CLASS__, 'serve_empty' ), 10, 4 );
+		add_filter( 'rest_post_dispatch', array( __CLASS__, 'challenge' ), 10, 3 );
 	}
 
 	/**
@@ -42,11 +44,71 @@ class Server {
 			array(
 				'methods'             => array( 'GET', 'POST', 'DELETE' ),
 				'callback'            => array( __CLASS__, 'handle' ),
-				// Every request is authenticated inside handle() with a SiteReins
-				// token, so the 401 can carry the OAuth discovery header MCP needs.
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( __CLASS__, 'permission' ),
 			)
 		);
+	}
+
+	/**
+	 * Lets a request in only with the valid token of an active agent. What the
+	 * agent may do is checked for each tool call, see call_tool().
+	 *
+	 * WordPress also calls this to build the Allow header, so it must not
+	 * change anything.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return true|WP_Error
+	 */
+	public static function permission( WP_REST_Request $request ) {
+		if ( ! Plugin::setting( 'enabled' ) ) {
+			return new WP_Error( 'sitereins_off', __( 'The MCP server is switched off on this site.', 'sitereins' ), array( 'status' => 503 ) );
+		}
+		if ( '' === self::token( $request ) ) {
+			return new WP_Error( 'missing_token', __( 'Send a SiteReins access key as "Authorization: Bearer <key>".', 'sitereins' ), array( 'status' => 401 ) );
+		}
+		$agent = self::agent( $request );
+		if ( ! $agent ) {
+			return new WP_Error( 'invalid_token', __( 'The access key is wrong, expired or revoked.', 'sitereins' ), array( 'status' => 401 ) );
+		}
+		if ( ! get_userdata( $agent->user_id ) ) {
+			return new WP_Error( 'sitereins_no_user', __( 'The user this agent acts as no longer exists.', 'sitereins' ), array( 'status' => 403 ) );
+		}
+		return true;
+	}
+
+	/**
+	 * The agent a request's token belongs to.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return object|null
+	 */
+	private static function agent( WP_REST_Request $request ) {
+		static $known = array();
+		$token = self::token( $request );
+		if ( ! array_key_exists( $token, $known ) ) {
+			$known[ $token ] = Agents::find_by_token( $token );
+		}
+		return $known[ $token ];
+	}
+
+	/**
+	 * Adds the header that tells MCP clients where to sign in to a 401 reply.
+	 *
+	 * @param mixed           $response Response.
+	 * @param mixed           $server   REST server.
+	 * @param WP_REST_Request $request  Request.
+	 * @return mixed
+	 */
+	public static function challenge( $response, $server, $request ) {
+		if ( $response instanceof WP_REST_Response && 401 === $response->get_status() && '/sitereins/v1/mcp' === strtolower( $request->get_route() ) ) {
+			$value = 'Bearer resource_metadata="' . OAuth::resource_metadata_url() . '"';
+			if ( '' !== self::token( $request ) ) {
+				$value .= ', error="invalid_token"';
+			}
+			$response->header( 'WWW-Authenticate', $value );
+			$response->header( 'Cache-Control', 'no-store' );
+		}
+		return $response;
 	}
 
 	/**
@@ -124,7 +186,7 @@ class Server {
 	}
 
 	/**
-	 * Handles one HTTP request.
+	 * Handles one HTTP request. permission() has already checked the token.
 	 *
 	 * @param WP_REST_Request $request Request.
 	 * @return WP_REST_Response
@@ -134,36 +196,12 @@ class Server {
 			// No server-initiated stream and no sessions: GET and DELETE are not offered.
 			return self::respond( array( 'error' => 'method_not_allowed' ), 405, array( 'Allow' => 'POST' ) );
 		}
-		if ( ! Plugin::setting( 'enabled' ) ) {
-			return self::respond( self::error( null, -32000, __( 'The MCP server is switched off on this site.', 'sitereins' ) ), 503 );
-		}
-
-		$token = self::token( $request );
-		$agent = $token ? Agents::find_by_token( $token ) : null;
-		if ( ! $agent ) {
-			$challenge = 'Bearer resource_metadata="' . OAuth::resource_metadata_url() . '"';
-			if ( $token ) {
-				$challenge .= ', error="invalid_token"';
-			}
-			return self::respond(
-				array(
-					'error'             => $token ? 'invalid_token' : 'missing_token',
-					'error_description' => $token ? __( 'The access key is wrong, expired or revoked.', 'sitereins' ) : __( 'Send a SiteReins access key as "Authorization: Bearer <key>".', 'sitereins' ),
-				),
-				401,
-				array( 'WWW-Authenticate' => $challenge )
-			);
-		}
-
-		$user = get_userdata( $agent->user_id );
-		if ( ! $user ) {
-			return self::respond( self::error( null, -32001, __( 'The user this agent acts as no longer exists.', 'sitereins' ) ), 403 );
-		}
+		$agent = self::agent( $request );
 		if ( ! Agents::within_rate_limit( $agent ) ) {
 			return self::respond( self::error( null, -32002, __( 'Too many requests. Wait a minute and try again.', 'sitereins' ) ), 429, array( 'Retry-After' => '60' ) );
 		}
 
-		wp_set_current_user( $user->ID );
+		wp_set_current_user( $agent->user_id );
 		Approvals::$current_agent = $agent;
 		Agents::touch( $agent );
 
@@ -308,7 +346,7 @@ class Server {
 
 		$instructions = sprintf(
 			/* translators: 1: site name, 2: site URL, 3: user login. */
-			__( 'You are connected to the WordPress site "%1$s" (%2$s) through SiteReins. Every action runs as the user "%3$s" and is logged. Call get_site_info first. Some changes need a site admin\'s approval: when a tool says a request was queued, tell the user, and check it later with sitereins_request_status. Create posts and products as drafts unless the user asks to publish. Prefer the dedicated tools; for anything they do not cover, use wp_api_find and the other wp_api tools.', 'sitereins' ),
+			__( 'You are connected to the WordPress site "%1$s" (%2$s) through SiteReins. Every action runs as the user "%3$s" and is logged. Call get_site_info first. Some changes need a site admin\'s approval: when a tool says a request was queued, tell the user, and check it later with sitereins_request_status. Create posts and products as drafts unless the user asks to publish. Prefer the dedicated tools; for anything they do not cover, use wp_api_find and the other wp_api tools. You cannot install, update, activate or remove extensions and themes, manage users or change critical settings: tell the user to do that in wp-admin.', 'sitereins' ),
 			$site,
 			home_url( '/' ),
 			$user->user_login

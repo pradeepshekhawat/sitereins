@@ -91,10 +91,10 @@
 					} );
 				} )
 				.then( function ( result ) {
-					if ( 401 === result.status && 'invalid_token' === result.body.error ) {
+					if ( 401 === result.status && 'invalid_token' === result.body.code ) {
 						out.classList.add( 'is-ok' );
 						out.textContent = i18n.ok;
-					} else if ( 401 === result.status && 'missing_token' === result.body.error ) {
+					} else if ( 401 === result.status && 'missing_token' === result.body.code ) {
 						out.classList.add( 'is-warn' );
 						out.textContent = i18n.stripped;
 					} else if ( 503 === result.status ) {

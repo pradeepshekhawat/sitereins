@@ -254,6 +254,27 @@ class OAuth {
 	}
 
 	/**
+	 * Sanitizes a redirect URI for storage and comparison.
+	 *
+	 * @param mixed $uri     URI.
+	 * @param array $schemes Schemes to keep.
+	 * @return string
+	 */
+	private static function clean_redirect_uri( $uri, array $schemes ) {
+		return is_string( $uri ) ? sanitize_url( $uri, $schemes ) : '';
+	}
+
+	/**
+	 * The scheme of a URI.
+	 *
+	 * @param string $uri URI.
+	 * @return string
+	 */
+	private static function scheme( $uri ) {
+		return strtolower( (string) wp_parse_url( $uri, PHP_URL_SCHEME ) );
+	}
+
+	/**
 	 * All registered clients.
 	 *
 	 * @return array
@@ -299,7 +320,8 @@ class OAuth {
 			return self::oauth_error( 'invalid_redirect_uri', __( 'Send between 1 and 10 redirect_uris.', 'sitereins' ) );
 		}
 		foreach ( $uris as $uri ) {
-			if ( ! self::valid_redirect_uri( $uri ) ) {
+			// Redirect URIs are compared exactly, so one that sanitizing would change is refused.
+			if ( ! self::valid_redirect_uri( $uri ) || self::clean_redirect_uri( $uri, array( self::scheme( $uri ) ) ) !== $uri ) {
 				return self::oauth_error( 'invalid_redirect_uri', __( 'Redirect URIs must use https, a loopback http address or an app scheme.', 'sitereins' ) );
 			}
 		}
@@ -379,17 +401,19 @@ class OAuth {
 	public static function authorize() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- OAuth parameters arrive by GET from the client; the decision POST is nonce-checked below.
 		$p = array();
-		foreach ( array( 'response_type', 'client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'scope', 'resource' ) as $key ) {
+		foreach ( array( 'response_type', 'client_id', 'state', 'code_challenge', 'code_challenge_method', 'scope', 'resource' ) as $key ) {
 			$p[ $key ] = isset( $_REQUEST[ $key ] ) ? sanitize_text_field( wp_unslash( $_REQUEST[ $key ] ) ) : '';
 		}
-		// The redirect URI must match byte for byte, so read it raw and compare it with the registered list.
-		$p['redirect_uri'] = isset( $_REQUEST['redirect_uri'] ) ? trim( (string) wp_unslash( $_REQUEST['redirect_uri'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		// Only the schemes this client registered survive. The result must then
+		// equal one of its registered URIs, which is checked below.
+		$client            = self::client( $p['client_id'] );
+		$schemes           = $client ? array_map( array( __CLASS__, 'scheme' ), $client['redirect_uris'] ) : array( 'https' );
+		$p['redirect_uri'] = isset( $_REQUEST['redirect_uri'] ) ? sanitize_url( wp_unslash( $_REQUEST['redirect_uri'] ), $schemes ) : '';
 		// phpcs:enable
 
 		if ( ! self::enabled() ) {
 			self::error_page( __( 'OAuth sign-in is switched off on this site. An admin can turn it on in SiteReins > Settings.', 'sitereins' ) );
 		}
-		$client = self::client( $p['client_id'] );
 		if ( ! $client ) {
 			self::error_page( __( 'This app is not registered with the site. Remove the connection in your AI app and add it again.', 'sitereins' ) );
 		}

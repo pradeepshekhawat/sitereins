@@ -219,24 +219,21 @@ class Tools {
 			if ( preg_match( '#^(core|woocommerce)/#', $ability->get_name() ) ) {
 				$public = false;
 			}
+			// SiteReins cannot know what an ability changes, so only those marked
+			// read-only are offered.
+			if ( empty( $meta['annotations']['readonly'] ) ) {
+				continue;
+			}
 			/**
 			 * Filters whether an ability is offered to AI agents.
 			 *
-			 * @param bool        $public  Default: abilities marked public or shown in REST.
+			 * @param bool        $public  Default: read-only abilities marked public or shown in REST.
 			 *                              Those of WordPress and WooCommerce are off.
 			 * @param \WP_Ability $ability The ability.
 			 */
 			if ( ! apply_filters( 'sitereins_expose_ability', $public, $ability ) ) {
 				continue;
 			}
-			$notes = isset( $meta['annotations'] ) ? (array) $meta['annotations'] : array();
-			$level = 'write';
-			if ( ! empty( $notes['readonly'] ) ) {
-				$level = 'read';
-			} elseif ( ! empty( $notes['destructive'] ) ) {
-				$level = 'high';
-			}
-
 			$schema  = $ability->get_input_schema();
 			$wrapped = false;
 			$input   = array();
@@ -256,7 +253,7 @@ class Tools {
 				'title'       => $ability->get_label(),
 				'description' => $ability->get_description() . ' ' . sprintf( '(WordPress ability %s)', $ability_name ),
 				'group'       => 'abilities',
-				'level'       => $level,
+				'level'       => 'read',
 				'input'       => $input,
 				'required'    => $req,
 				'callback'    => static function ( array $args ) use ( $ability_name, $wrapped ) {
